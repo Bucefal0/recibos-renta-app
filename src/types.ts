@@ -49,6 +49,7 @@ export interface LeaseSettings {
   tenantNames: string;
   tenantPhone: string;
   propertyAddress: string;
+  bankInfo?: string;
   monthlyRent: number;
   currency: CurrencyCode;
   dueDay: number;

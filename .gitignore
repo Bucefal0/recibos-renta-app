@@ -4,3 +4,7 @@ dist
 *.local
 .env
 .env.*
+*.docx
+*.pdf
+Contrato*
+datos-*.json

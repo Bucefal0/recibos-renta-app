@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: LeaseSettings = {
   tenantNames: '',
   tenantPhone: '',
   propertyAddress: '',
+  bankInfo: '',
   monthlyRent: 0,
   currency: 'MXN',
   dueDay: 1,

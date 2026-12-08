@@ -299,6 +299,11 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
           <div style={{ color: '#334155' }}>
             <strong>Referencia:</strong> {receipt.paymentReference || 'N/A'}
           </div>
+          {settings.bankInfo && (
+            <div style={{ color: '#475569', marginTop: '4px', fontSize: '11px' }}>
+              <strong>Cuenta de pago:</strong> {settings.bankInfo}
+            </div>
+          )}
           {receipt.notes && (
             <div style={{ color: '#475569', marginTop: '4px', fontSize: '11.5px' }}>
               <strong>Nota:</strong> {receipt.notes}
