@@ -220,8 +220,9 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                   : '#0f766e',
               color: isCancelled ? '#991b1b' : '#ffffff',
               borderRadius: '6px',
-              padding: '4px 10px',
+              padding: '5px 10px 7px',
               fontSize: '12px',
+              lineHeight: 1.1,
               fontWeight: 700,
               marginBottom: '6px',
             }}
@@ -353,8 +354,9 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
               <th
                 style={{
                   textAlign: 'left',
-                  padding: '8px 14px',
+                  padding: '8px 14px 10px',
                   fontSize: '11px',
+                  lineHeight: 1.15,
                   fontWeight: 700,
                   letterSpacing: '0.06em',
                   textTransform: 'uppercase',
@@ -365,8 +367,9 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
               <th
                 style={{
                   textAlign: 'right',
-                  padding: '8px 14px',
+                  padding: '8px 14px 10px',
                   fontSize: '11px',
+                  lineHeight: 1.15,
                   fontWeight: 700,
                   letterSpacing: '0.06em',
                   textTransform: 'uppercase',
@@ -581,7 +584,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                   backgroundColor: bg,
                   border: `${isThisReceipt ? '1.5px' : '1px'} solid ${border}`,
                   borderRadius: '6px',
-                  padding: '6px 8px',
+                  padding: '7px 8px 9px',
                 }}
               >
                 <div
@@ -590,19 +593,21 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     gap: '4px',
-                    marginBottom: '3px',
+                    marginBottom: '5px',
                   }}
                 >
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: titleColor }}>
+                  <span style={{ fontSize: '11px', lineHeight: 1.2, fontWeight: 700, color: titleColor }}>
                     {formatMonthShortYear(item.period)}
                   </span>
                   <span
                     style={{
+                      display: 'inline-block',
                       fontSize: '9px',
+                      lineHeight: 1.1,
                       fontWeight: 700,
                       backgroundColor: badgeBg,
                       color: badgeColor,
-                      padding: '1px 5px',
+                      padding: '2px 6px 4px',
                       borderRadius: '4px',
                       whiteSpace: 'nowrap',
                     }}
@@ -612,11 +617,10 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                 </div>
                 <div
                   style={{
-                    fontSize: '9.5px',
+                    fontSize: '9px',
+                    lineHeight: 1.35,
                     color: '#475569',
                     whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
                   }}
                 >
                   {subText}

@@ -354,9 +354,11 @@ export const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
                   <td style={{ padding: '7px 10px' }}>
                     <span
                       style={{
+                        display: 'inline-block',
                         backgroundColor: statusBg,
                         color: statusColor,
-                        padding: '2px 7px',
+                        padding: '3px 7px 5px',
+                        lineHeight: 1.1,
                         borderRadius: '4px',
                         fontWeight: 700,
                         fontSize: '10px',
