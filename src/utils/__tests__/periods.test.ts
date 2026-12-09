@@ -150,6 +150,58 @@ describe('periods, grace window, and partial payments', () => {
     expect(frozenInJune.pendingPeriods).toEqual([]);
   });
 
+  it('handles an interest-only deposit on Oct 2 followed by rent settlement on Oct 31', () => {
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      startMonth: '2026-10',
+      dueDay: 1,
+      graceDay: 5,
+      monthlyRent: 3500,
+    };
+
+    const interestOnly = makeReceipt('2026-10', '2026-10-02', 5, {
+      paymentKind: 'partial',
+      baseRent: 0,
+      extraConcepts: [{ id: 'e1', label: 'Interés 10%', amount: 350 }],
+      totalAmount: 350,
+    });
+
+    // As of Oct 10, rent is still $3,500 pending even though $350 interest was paid
+    const midOct = buildAccountTimeline([interestOnly], settings, '2026-10-10');
+    const octMidItem = midOct.items.find((i) => i.period === '2026-10');
+    expect(octMidItem?.status).toBe('partial');
+    expect(octMidItem?.paidRentAmount).toBe(0);
+    expect(octMidItem?.remainingBalance).toBe(3500);
+    expect(octMidItem?.totalCollectedForPeriod).toBe(350);
+
+    const rentSettlement = makeReceipt('2026-10', '2026-10-31', 6, {
+      paymentKind: 'full',
+      baseRent: 3500,
+      totalAmount: 3500,
+    });
+
+    const afterSettlement = buildAccountTimeline(
+      [interestOnly, rentSettlement],
+      settings,
+      '2026-11-02',
+    );
+    const octFinalItem = afterSettlement.items.find((i) => i.period === '2026-10');
+    expect(octFinalItem?.status).toBe('paid');
+    expect(octFinalItem?.remainingBalance).toBe(0);
+    expect(octFinalItem?.totalCollectedForPeriod).toBe(3850);
+    expect(octFinalItem?.daysAfterGrace).toBe(26);
+
+    // Historical cutoff on Oct 2 still shows Oct rent unpaid at that date
+    const cutoffOct2 = buildAccountTimeline(
+      [interestOnly, rentSettlement],
+      settings,
+      '2026-10-02',
+      '2026-10-02',
+    );
+    expect(cutoffOct2.items[0].status).toBe('partial');
+    expect(cutoffOct2.items[0].remainingBalance).toBe(3500);
+  });
+
   it('ignores cancelled receipts when computing paid periods', () => {
     const cancelled = makeReceipt('2026-12', '2026-12-07', 8, { status: 'cancelled' });
     const timeline = buildAccountTimeline(

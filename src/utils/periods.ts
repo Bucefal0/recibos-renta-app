@@ -243,7 +243,7 @@ export function buildAccountTimeline(
   const activeReceipts = receipts.filter((r) => {
     if (r.status !== 'active') return false;
     if (!historicalCutoffISO) return true;
-    return r.paymentDate <= historicalCutoffISO || r.period <= historicalCutoffISO.slice(0, 7);
+    return r.paymentDate <= historicalCutoffISO;
   });
 
   const byPeriod = new Map<string, Receipt[]>();

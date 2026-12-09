@@ -161,6 +161,7 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (periodStatusInfo.alreadyFullyPaid) return;
+    if (totalAmount <= 0) return;
 
     const nowIso = new Date().toISOString();
     const cleanExtras = extraConcepts
@@ -338,7 +339,7 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
               <input
                 type="number"
                 step="0.01"
-                min="0.01"
+                min="0"
                 required
                 value={baseRent}
                 onChange={(e) => setBaseRent(e.target.value)}

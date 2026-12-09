@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: LeaseSettings = {
   currency: 'MXN',
   dueDay: 1,
   graceDay: 5,
-  startMonth: '2026-05',
+  startMonth: '2026-06',
   contractEndMonth: '2027-05',
   receiptPrefix: 'REC',
   nextFolioNumber: 1,

@@ -28,7 +28,8 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
   referenceDateISO = getTodayLocalISO(),
 }) => {
   const isCancelled = receipt.status === 'cancelled';
-  const isPartial = receipt.paymentKind === 'partial';
+  const isExtrasOnly = receipt.baseRent === 0 && receipt.extraConcepts.length > 0;
+  const isPartial = !isExtrasOnly && receipt.paymentKind === 'partial';
   const periodLabel = formatMonthYear(receipt.period);
   const dueDate = receipt.dueDate || computeDueDate(receipt.period, settings.dueDay);
   const graceDate = computeGraceDate(receipt.period, settings);
@@ -154,7 +155,11 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
               marginBottom: '6px',
             }}
           >
-            {isPartial ? 'Recibo de Abono de Renta' : 'Recibo de Pago de Renta'}
+            {isExtrasOnly
+              ? 'Recibo de Pago (Interés / Cargo)'
+              : isPartial
+                ? 'Recibo de Abono de Renta'
+                : 'Recibo de Pago de Renta'}
           </div>
           <div style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
             <div>
@@ -373,29 +378,31 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
             </tr>
           </thead>
           <tbody>
-            <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
-              <td style={{ padding: '9px 14px', color: '#0f172a' }}>
-                {isPartial ? (
-                  <>
-                    Abono parcial a renta mensual de <strong>{periodLabel}</strong>
-                  </>
-                ) : (
-                  <>
-                    Renta mensual correspondiente a <strong>{periodLabel}</strong>
-                  </>
-                )}
-              </td>
-              <td
-                style={{
-                  padding: '9px 14px',
-                  textAlign: 'right',
-                  fontWeight: 600,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {formatCurrency(receipt.baseRent, settings.currency)}
-              </td>
-            </tr>
+            {!isExtrasOnly && (
+              <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
+                <td style={{ padding: '9px 14px', color: '#0f172a' }}>
+                  {isPartial ? (
+                    <>
+                      Abono parcial a renta mensual de <strong>{periodLabel}</strong>
+                    </>
+                  ) : (
+                    <>
+                      Renta mensual correspondiente a <strong>{periodLabel}</strong>
+                    </>
+                  )}
+                </td>
+                <td
+                  style={{
+                    padding: '9px 14px',
+                    textAlign: 'right',
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {formatCurrency(receipt.baseRent, settings.currency)}
+                </td>
+              </tr>
+            )}
             {receipt.extraConcepts.map((extra) => (
               <tr key={extra.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
                 <td style={{ padding: '8px 14px', color: '#334155' }}>{extra.label}</td>
@@ -539,7 +546,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
               }
               subText =
                 item.receipts.length > 1
-                  ? `${item.receipts.length} abonos · Últ. ${formatDateShort(item.receipt.paymentDate)}`
+                  ? `${item.receipts.length} pagos · Últ. ${formatDateShort(item.receipt.paymentDate)}`
                   : `${formatDateShort(item.receipt.paymentDate)} · ${item.receipt.folio}`;
             } else if (item.status === 'partial' && item.receipt) {
               bg = '#eff6ff';

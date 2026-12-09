@@ -241,7 +241,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="text-xs text-stone-600 space-y-0.5">
                     <div className="font-semibold text-stone-800">
                       {item.receipts.length > 1
-                        ? `${item.receipts.length} abonos · ${formatCurrency(item.totalCollectedForPeriod, settings.currency)}`
+                        ? `${item.receipts.length} pagos · ${formatCurrency(item.totalCollectedForPeriod, settings.currency)}`
                         : `${receipt.folio} · ${formatCurrency(receipt.totalAmount, settings.currency)}`}
                     </div>
                     <div>Pagado el {formatDateShort(receipt.paymentDate)}</div>
