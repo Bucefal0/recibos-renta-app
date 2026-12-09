@@ -220,14 +220,14 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                   : '#0f766e',
               color: isCancelled ? '#991b1b' : '#ffffff',
               borderRadius: '6px',
-              padding: '5px 10px 7px',
+              padding: '5px 10px',
               fontSize: '12px',
-              lineHeight: 1.1,
+              lineHeight: 1.2,
               fontWeight: 700,
               marginBottom: '6px',
             }}
           >
-            Periodo: {periodLabel}
+            <span data-export-pill-text="-3px">Periodo: {periodLabel}</span>
           </div>
           <div style={{ fontSize: '11px', color: '#64748b' }}>
             Emitido el {formatDateShort(receipt.issuedDate)}
@@ -603,16 +603,16 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                     style={{
                       display: 'inline-block',
                       fontSize: '9px',
-                      lineHeight: 1.1,
+                      lineHeight: 1.15,
                       fontWeight: 700,
                       backgroundColor: badgeBg,
                       color: badgeColor,
-                      padding: '2px 6px 4px',
+                      padding: '3px 6px',
                       borderRadius: '4px',
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {badgeText}
+                    <span data-export-pill-text="-3px">{badgeText}</span>
                   </span>
                 </div>
                 <div

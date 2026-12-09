@@ -357,14 +357,14 @@ export const AccountStatementModal: React.FC<AccountStatementModalProps> = ({
                         display: 'inline-block',
                         backgroundColor: statusBg,
                         color: statusColor,
-                        padding: '3px 7px 5px',
-                        lineHeight: 1.1,
+                        padding: '3px 7px',
+                        lineHeight: 1.15,
                         borderRadius: '4px',
                         fontWeight: 700,
                         fontSize: '10px',
                       }}
                     >
-                      {statusLabel}
+                      <span data-export-pill-text="-2.5px">{statusLabel}</span>
                     </span>
                   </td>
                   <td style={{ padding: '7px 10px', color: '#475569' }}>{dateDetail}</td>

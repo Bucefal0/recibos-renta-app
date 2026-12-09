@@ -17,6 +17,14 @@ export async function captureElementCanvas(element: HTMLElement): Promise<HTMLCa
     logging: false,
     width: element.offsetWidth,
     height: element.offsetHeight,
+    onclone: (clonedDoc) => {
+      clonedDoc.querySelectorAll<HTMLElement>('[data-export-pill-text]').forEach((el) => {
+        const offset = el.getAttribute('data-export-pill-text') || '-3px';
+        el.style.display = 'inline-block';
+        el.style.position = 'relative';
+        el.style.top = offset;
+      });
+    },
   });
 }
 
