@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Save } from 'lucide-react';
+import { Check, Lock, Save } from 'lucide-react';
 import { CurrencyCode, LeaseSettings } from '../types';
 import { SignaturePad } from './SignaturePad';
 
@@ -14,9 +14,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const dueDay = Math.min(31, Math.max(1, Number(form.dueDay) || 1));
+    const rawGrace = form.graceDay !== undefined ? Number(form.graceDay) : dueDay;
+    const graceDay = Math.min(31, Math.max(dueDay, rawGrace || dueDay));
+
     onSave({
       ...form,
-      dueDay: Math.min(31, Math.max(1, Number(form.dueDay) || 1)),
+      dueDay,
+      graceDay,
       monthlyRent: Math.max(0, Number(form.monthlyRent) || 0),
       nextFolioNumber: Math.max(1, Number(form.nextFolioNumber) || 1),
     });
@@ -44,7 +49,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
               required
               value={form.landlordName}
               onChange={(e) => setForm({ ...form, landlordName: e.target.value })}
-              placeholder="Ej. Alberto Aguirre"
+              placeholder="Ej. Juan Alberto Aguirre Espinoza"
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
@@ -82,7 +87,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
               type="text"
               value={form.tenantPhone}
               onChange={(e) => setForm({ ...form, tenantPhone: e.target.value })}
-              placeholder="Ej. 5215512345678 (para abrir chat directo)"
+              placeholder="Ej. 5216251234567 (para abrir chat directo)"
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
@@ -115,9 +120,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
 
       <div className="bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-5">
         <div>
-          <h2 className="text-base font-bold text-stone-900">Reglas de cobro y folios</h2>
+          <h2 className="text-base font-bold text-stone-900">
+            Reglas de cobro, plazo contractual y folios
+          </h2>
           <p className="text-xs text-stone-500">
-            Define desde qué mes se lleva el historial y qué día de cada mes vence la renta.
+            Define la vigencia, el día de inicio de cobro y el último día sin mora según contrato.
           </p>
         </div>
 
@@ -133,7 +140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
               required
               value={form.monthlyRent || ''}
               onChange={(e) => setForm({ ...form, monthlyRent: parseFloat(e.target.value) || 0 })}
-              placeholder="Ej. 10000"
+              placeholder="Ej. 3500"
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
@@ -152,24 +159,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
               <option value="CLP">CLP (Pesos chilenos)</option>
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Día de cobro del mes
-            </label>
-            <input
-              type="number"
-              min="1"
-              max="31"
-              required
-              value={form.dueDay}
-              onChange={(e) => setForm({ ...form, dueDay: parseInt(e.target.value, 10) || 1 })}
-              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Día cobro
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                required
+                value={form.dueDay}
+                onChange={(e) => setForm({ ...form, dueDay: parseInt(e.target.value, 10) || 1 })}
+                className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                className="block text-xs font-semibold text-stone-700 mb-1"
+                title="Último día natural sin mora según el contrato"
+              >
+                Límite s/mora
+              </label>
+              <input
+                type="number"
+                min={form.dueDay || 1}
+                max="31"
+                required
+                value={form.graceDay ?? form.dueDay}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    graceDay: parseInt(e.target.value, 10) || form.dueDay,
+                  })
+                }
+                className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
+              />
+            </div>
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Inicio de control (Mes inicial)
+              Mes inicial de control
             </label>
             <input
               type="month"
@@ -181,30 +212,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Prefijo de folio
+              Fin de contrato (opcional)
             </label>
             <input
-              type="text"
-              required
-              value={form.receiptPrefix}
-              onChange={(e) => setForm({ ...form, receiptPrefix: e.target.value })}
+              type="month"
+              value={form.contractEndMonth || ''}
+              onChange={(e) => setForm({ ...form, contractEndMonth: e.target.value })}
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Siguiente número de folio
-            </label>
-            <input
-              type="number"
-              min="1"
-              required
-              value={form.nextFolioNumber}
-              onChange={(e) =>
-                setForm({ ...form, nextFolioNumber: parseInt(e.target.value, 10) || 1 })
-              }
-              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-            />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Prefijo
+              </label>
+              <input
+                type="text"
+                required
+                value={form.receiptPrefix}
+                onChange={(e) => setForm({ ...form, receiptPrefix: e.target.value })}
+                className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Sig. folio
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={form.nextFolioNumber}
+                onChange={(e) =>
+                  setForm({ ...form, nextFolioNumber: parseInt(e.target.value, 10) || 1 })
+                }
+                className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
+              />
+            </div>
           </div>
         </div>
 
@@ -217,13 +261,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
             }
             className="rounded border-stone-300 text-teal-700"
           />
-          Mostrar en el recibo cuántos días después del día de cobro se realizó el pago
+          Mostrar en el recibo si el pago fue dentro del plazo contractual o cuántos días después
         </label>
 
         <div className="grid grid-cols-1 gap-3">
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Nota breve del acuerdo (aparece al pie del recibo)
+              Nota breve del contrato (se imprime al pie del recibo)
             </label>
             <input
               type="text"
@@ -234,7 +278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Leyenda legal / aclaratoria
+              Leyenda legal / aclaratoria (se imprime al pie del recibo)
             </label>
             <input
               type="text"
@@ -244,6 +288,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onSave }) 
             />
           </div>
         </div>
+      </div>
+
+      {/* Private Internal Lease Notes (NOT printed on receipts) */}
+      <div className="bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
+              <Lock className="w-4 h-4 text-teal-700" />
+              Acuerdos internos del arrendamiento (privado)
+            </h2>
+            <p className="text-xs text-stone-500">
+              Solo visible para ti en tu tablero y respaldado en tu repositorio privado.{' '}
+              <strong>Nunca aparece impreso en los recibos.</strong>
+            </p>
+          </div>
+        </div>
+        <textarea
+          rows={3}
+          value={form.internalLeaseNotes || ''}
+          onChange={(e) => setForm({ ...form, internalLeaseNotes: e.target.value })}
+          placeholder="Ej. Acuerdos verbales sobre pintura, entrega del inmueble, mantenimiento, inventario..."
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+        />
       </div>
 
       <div className="bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-4">

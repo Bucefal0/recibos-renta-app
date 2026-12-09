@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Eye,
   FileDown,
+  Pencil,
   Search,
   Send,
 } from 'lucide-react';
@@ -11,7 +12,9 @@ import { AccountTimelineSummary, LeaseSettings, Receipt } from '../types';
 import { downloadElementsAsCombinedPdf } from '../utils/exportReceipt';
 import {
   comparePeriods,
-  diffDaysISO,
+  computeDueDate,
+  computeGraceDate,
+  describePaymentTiming,
   formatCurrency,
   formatDateShort,
   formatMonthYear,
@@ -26,6 +29,7 @@ interface HistoryViewProps {
   settings: LeaseSettings;
   timeline: AccountTimelineSummary;
   onViewReceipt: (receipt: Receipt) => void;
+  onEditReceipt: (receipt: Receipt) => void;
   onMarkSentQuick: (receiptId: string) => void;
   onCancelReceipt: (receiptId: string, reason: string) => void;
 }
@@ -35,6 +39,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   settings,
   timeline,
   onViewReceipt,
+  onEditReceipt,
   onMarkSentQuick,
   onCancelReceipt,
 }) => {
@@ -50,7 +55,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     () =>
       receipts
         .filter((r) => r.status === 'active')
-        .sort((a, b) => comparePeriods(a.period, b.period)),
+        .sort((a, b) => {
+          const cmp = comparePeriods(a.period, b.period);
+          return cmp !== 0 ? cmp : a.paymentDate.localeCompare(b.paymentDate);
+        }),
     [receipts],
   );
 
@@ -129,7 +137,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               Historial y bitácora de recibos
             </h2>
             <p className="text-xs text-stone-500">
-              Consulta pagos, fechas reales, estado de envío y vuelve a descargar cualquier recibo.
+              Consulta pagos, edita referencias o fechas sin perder folios y descarga comprobantes.
             </p>
           </div>
 
@@ -204,14 +212,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </thead>
               <tbody className="divide-y divide-stone-200">
                 {filteredReceipts.map((r) => {
-                  const daysLate = diffDaysISO(r.paymentDate, r.dueDate);
+                  const dueDate = r.dueDate || computeDueDate(r.period, settings.dueDay);
+                  const graceDate = computeGraceDate(r.period, settings);
+                  const timing = describePaymentTiming(r.paymentDate, dueDate, graceDate);
+
                   return (
                     <tr
                       key={r.id}
-                      className={r.status === 'cancelled' ? 'bg-rose-50/40 text-stone-500' : 'bg-white'}
+                      className={
+                        r.status === 'cancelled' ? 'bg-rose-50/40 text-stone-500' : 'bg-white'
+                      }
                     >
                       <td className="py-3 px-3 font-bold text-stone-900 whitespace-nowrap">
                         {r.folio}
+                        {r.paymentKind === 'partial' && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-semibold">
+                            Abono
+                          </span>
+                        )}
                         {r.status === 'cancelled' && (
                           <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-semibold">
                             Anulado
@@ -225,12 +243,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         <div className="text-stone-900">{formatDateShort(r.paymentDate)}</div>
                         <div
                           className={`text-[11px] ${
-                            daysLate > 0 ? 'text-amber-700' : 'text-emerald-700'
+                            timing.isLate ? 'text-amber-700' : 'text-emerald-700'
                           }`}
                         >
-                          {daysLate <= 0
-                            ? 'En fecha'
-                            : `${daysLate}d después del ${formatDateShort(r.dueDate)}`}
+                          {timing.shortLabel}
                         </div>
                       </td>
                       <td className="py-3 px-3 font-semibold text-stone-900 whitespace-nowrap tabular-nums">
@@ -261,24 +277,34 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           <span>—</span>
                         )}
                       </td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
+                      <td className="py-3 px-3 text-right whitespace-nowrap space-x-1">
                         <button
                           type="button"
                           onClick={() => onViewReceipt(r)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 font-semibold"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          Ver / Descargar
+                          Ver
                         </button>
                         {r.status === 'active' && (
-                          <button
-                            type="button"
-                            onClick={() => setCancellingId(r.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-stone-500 hover:text-rose-700 hover:bg-rose-50"
-                            title="Anular recibo"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onEditReceipt(r)}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-stone-600 hover:text-stone-900 hover:bg-stone-100"
+                              title="Editar recibo"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCancellingId(r.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-stone-500 hover:text-rose-700 hover:bg-rose-50"
+                              title="Anular recibo"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>
@@ -300,7 +326,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <h3 className="text-base font-bold text-stone-900">Anular recibo</h3>
             <p className="text-xs text-stone-600">
               El recibo no se borra para conservar el consecutivo de folios, pero deja de contar
-              como mes pagado y mostrará el sello de <strong>CANCELADO</strong>.
+              como pago activo y mostrará el sello de <strong>CANCELADO</strong>.
             </p>
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -311,7 +337,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 required
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
-                placeholder="Ej. Error en fecha o monto"
+                placeholder="Ej. Error en captura"
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </div>

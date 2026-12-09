@@ -3,19 +3,23 @@ import {
   AlertCircle,
   CalendarCheck2,
   CheckCircle2,
+  ClipboardList,
   Clock,
   FileText,
   Github,
+  Lock,
   Plus,
   Send,
   Settings,
 } from 'lucide-react';
 import { AccountTimelineSummary, LeaseSettings, Receipt } from '../types';
 import {
+  describePaymentTiming,
   formatCurrency,
   formatDateShort,
   formatMonthShortYear,
   formatMonthYear,
+  getEffectiveGraceDay,
 } from '../utils/periods';
 
 interface DashboardViewProps {
@@ -25,6 +29,7 @@ interface DashboardViewProps {
   needsSetup: boolean;
   onOpenNewReceipt: (period: string) => void;
   onOpenBackfill: () => void;
+  onOpenStatement: () => void;
   onViewReceipt: (receipt: Receipt) => void;
   onOpenSettings: () => void;
   onOpenGitHubSync: () => void;
@@ -37,12 +42,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   needsSetup,
   onOpenNewReceipt,
   onOpenBackfill,
+  onOpenStatement,
   onViewReceipt,
   onOpenSettings,
   onOpenGitHubSync,
 }) => {
   const activeReceipts = receipts.filter((r) => r.status === 'active');
   const unsentCount = activeReceipts.filter((r) => !r.delivery.sent).length;
+  const graceDay = getEffectiveGraceDay(settings);
+  const hasUnpaidPastOrCurrent =
+    timeline.pendingOverdueCount > 0 || timeline.inGraceCount > 0;
 
   return (
     <div className="space-y-6">
@@ -57,7 +66,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </h2>
             <p className="text-xs text-teal-100 max-w-2xl">
               Llena tu nombre, el de tus inquilinos, la dirección y la renta mensual una sola vez.
-              Si ya los guardaste desde otra computadora, conecta tu repositorio privado de GitHub.
+              Si ya los guardaste en tu repositorio privado, conéctalo para descargar todo.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -86,11 +95,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-stone-500">Estado actual</span>
-            {timeline.pendingPeriods.length > 0 ? (
+            {timeline.overduePeriods.length > 0 ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900 whitespace-nowrap shrink-0">
                 <Clock className="w-3 h-3" />
-                {timeline.pendingPeriods.length}{' '}
-                {timeline.pendingPeriods.length === 1 ? 'mes pendiente' : 'meses pendientes'}
+                {timeline.overduePeriods.length}{' '}
+                {timeline.overduePeriods.length === 1 ? 'mes con atraso' : 'meses con atraso'}
+              </span>
+            ) : timeline.pendingPeriods.length > 0 ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-100 text-teal-900 whitespace-nowrap shrink-0">
+                <Clock className="w-3 h-3" />
+                En plazo de pago
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 whitespace-nowrap shrink-0">
@@ -111,6 +125,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ? formatMonthYear(timeline.latestPaidPeriod)
                 : 'Ninguno aún'}
             </strong>
+            {timeline.totalPendingBalance > 0 && (
+              <span className="ml-1 text-amber-800 font-semibold">
+                · Saldo: {formatCurrency(timeline.totalPendingBalance, settings.currency)}
+              </span>
+            )}
           </div>
         </div>
 
@@ -126,8 +145,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="text-xs text-stone-500">
             {activeReceipts.length}{' '}
-            {activeReceipts.length === 1 ? 'recibo emitido' : 'recibos emitidos'} · Cobro los
-            días {settings.dueDay}
+            {activeReceipts.length === 1 ? 'recibo emitido' : 'recibos emitidos'} · Plazo días{' '}
+            {settings.dueDay}
+            {graceDay > settings.dueDay ? `–${graceDay}` : ''}
           </div>
         </div>
 
@@ -144,7 +164,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 : `${unsentCount} ${unsentCount === 1 ? 'recibo por enviar' : 'recibos por enviar'}`}
           </div>
           <div className="text-xs text-stone-500">
-            Cada recibo registra fecha y canal de envío para aclaraciones.
+            {settings.contractEndMonth
+              ? `Vigencia contrato hasta ${formatMonthYear(settings.contractEndMonth)}`
+              : 'Cada recibo registra fecha y canal de envío.'}
           </div>
         </div>
       </div>
@@ -157,12 +179,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Calendario de mensualidades (desde {formatMonthYear(settings.startMonth)})
             </h2>
             <p className="text-xs text-stone-500">
-              Haz clic en un mes pagado para descargar su PDF/imagen o en un mes pendiente para
-              registrar el pago.
+              Haz clic en un mes pagado para copiar/descargar su recibo, o en un mes pendiente para
+              registrar pago completo o abono.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {timeline.pendingOverdueCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenStatement}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-stone-300 bg-white text-stone-800 hover:bg-stone-50"
+            >
+              <ClipboardList className="w-4 h-4 text-stone-700" />
+              Estado de cuenta
+            </button>
+            {hasUnpaidPastOrCurrent && (
               <button
                 type="button"
                 onClick={onOpenBackfill}
@@ -187,7 +217,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {timeline.items.map((item) => {
             if (item.status === 'paid' && item.receipt) {
               const receipt = item.receipt;
-              const daysAfter = item.daysAfterDue ?? 0;
+              const timing = describePaymentTiming(
+                receipt.paymentDate,
+                item.dueDate,
+                item.graceDate,
+              );
               return (
                 <button
                   key={item.period}
@@ -206,13 +240,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                   <div className="text-xs text-stone-600 space-y-0.5">
                     <div className="font-semibold text-stone-800">
-                      {receipt.folio} · {formatCurrency(receipt.totalAmount, settings.currency)}
+                      {item.receipts.length > 1
+                        ? `${item.receipts.length} abonos · ${formatCurrency(item.totalCollectedForPeriod, settings.currency)}`
+                        : `${receipt.folio} · ${formatCurrency(receipt.totalAmount, settings.currency)}`}
                     </div>
                     <div>Pagado el {formatDateShort(receipt.paymentDate)}</div>
-                    <div className={daysAfter > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
-                      {daysAfter <= 0
-                        ? 'En fecha límite'
-                        : `${daysAfter} ${daysAfter === 1 ? 'día' : 'días'} después del día ${settings.dueDay}`}
+                    <div className={timing.isLate ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
+                      {timing.shortLabel}
                     </div>
                   </div>
                   <div className="pt-1 flex items-center justify-between border-t border-emerald-200/70 text-[11px]">
@@ -227,14 +261,89 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         ? `Enviado (${receipt.delivery.channel || 'WhatsApp'})`
                         : 'Pendiente de enviar'}
                     </span>
-                    <span className="text-teal-800 font-semibold">Ver / PNG / PDF →</span>
+                    <span className="text-teal-800 font-semibold">Ver recibo →</span>
+                  </div>
+                </button>
+              );
+            }
+
+            if (item.status === 'partial' && item.receipt) {
+              return (
+                <div
+                  key={item.period}
+                  className="rounded-xl border border-blue-300 bg-blue-50/60 p-3.5 space-y-2 flex flex-col justify-between"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-stone-900">
+                        {formatMonthYear(item.period)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-200 text-blue-950">
+                        Abono parcial
+                      </span>
+                    </div>
+                    <div className="text-xs text-blue-950 space-y-0.5">
+                      <div>
+                        Abonado:{' '}
+                        <strong>{formatCurrency(item.paidRentAmount, settings.currency)}</strong>
+                      </div>
+                      <div className="font-semibold text-amber-900">
+                        Resta: {formatCurrency(item.remainingBalance, settings.currency)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pt-1.5 border-t border-blue-200 flex items-center justify-between text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => onViewReceipt(item.receipt!)}
+                      className="text-blue-800 hover:underline"
+                    >
+                      Ver último abono
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenNewReceipt(item.period)}
+                      className="text-teal-800 hover:underline"
+                    >
+                      + Liquidar resto →
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            if (item.status === 'in_grace') {
+              return (
+                <button
+                  key={item.period}
+                  type="button"
+                  onClick={() => onOpenNewReceipt(item.period)}
+                  className="text-left rounded-xl border border-teal-300 bg-teal-50/60 hover:bg-teal-50 p-3.5 transition-colors space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-stone-900">
+                      {formatMonthYear(item.period)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-200 text-teal-950">
+                      <Clock className="w-3 h-3" />
+                      En plazo
+                    </span>
+                  </div>
+                  <div className="text-xs text-teal-950 space-y-0.5">
+                    <div>Sin mora hasta el {formatDateShort(item.graceDate)}</div>
+                    <div className="font-medium">
+                      Por cubrir: {formatCurrency(item.remainingBalance, settings.currency)}
+                    </div>
+                  </div>
+                  <div className="pt-1 border-t border-teal-200 text-[11px] font-semibold text-teal-900">
+                    + Registrar pago →
                   </div>
                 </button>
               );
             }
 
             if (item.status === 'pending_overdue') {
-              const daysSince = item.daysSinceDue ?? 0;
+              const daysSince = item.daysSinceGrace ?? 0;
               return (
                 <button
                   key={item.period}
@@ -252,11 +361,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                   </div>
                   <div className="text-xs text-amber-950 space-y-0.5">
-                    <div>Cobro: {formatDateShort(item.dueDate)}</div>
+                    <div>Plazo venció: {formatDateShort(item.graceDate)}</div>
                     <div className="font-medium">
-                      {daysSince === 0
+                      {daysSince <= 0
                         ? 'Vence el día de hoy'
-                        : `${daysSince} ${daysSince === 1 ? 'día' : 'días'} transcurridos`}
+                        : `${daysSince} ${daysSince === 1 ? 'día' : 'días'} fuera de plazo`}
                     </div>
                   </div>
                   <div className="pt-1 border-t border-amber-200 text-[11px] font-semibold text-amber-900">
@@ -289,6 +398,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           })}
         </div>
       </div>
+
+      {/* Private Internal Agreement Notes (Only visible to landlord) */}
+      {settings.internalLeaseNotes && settings.internalLeaseNotes.trim() && (
+        <div className="bg-stone-100/80 rounded-2xl border border-stone-200/90 p-4 sm:p-5 flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-bold text-stone-700 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-teal-700" />
+              Notas y acuerdos internos (solo visible para ti — no se imprime en recibos)
+            </div>
+            <p className="text-xs text-stone-600 leading-relaxed whitespace-pre-line">
+              {settings.internalLeaseNotes}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="text-xs font-semibold text-teal-800 hover:underline shrink-0"
+          >
+            Editar nota
+          </button>
+        </div>
+      )}
     </div>
   );
 };

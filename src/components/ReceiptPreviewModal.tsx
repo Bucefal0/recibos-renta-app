@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ClipboardCopy,
   Copy,
   FileDown,
   Image as ImageIcon,
   MessageCircle,
+  Pencil,
   Printer,
   Send,
   X,
@@ -16,16 +18,28 @@ import {
   LeaseSettings,
   Receipt,
 } from '../types';
-import { downloadReceiptAsPdf, downloadReceiptAsPng } from '../utils/exportReceipt';
-import { formatMonthYear, formatTimestampShort } from '../utils/periods';
+import {
+  copyElementImageToClipboard,
+  downloadReceiptAsPdf,
+  downloadReceiptAsPng,
+} from '../utils/exportReceipt';
+import {
+  buildAccountTimeline,
+  endOfPeriodISO,
+  formatMonthYear,
+  formatTimestampShort,
+  getTodayLocalISO,
+} from '../utils/periods';
 import { buildReceiptWhatsAppMessage, buildWhatsAppShareUrl } from '../utils/whatsapp';
 import { ReceiptDocument } from './ReceiptDocument';
 
 interface ReceiptPreviewModalProps {
   receipt: Receipt;
+  allReceipts: Receipt[];
   settings: LeaseSettings;
-  timeline: AccountTimelineSummary;
+  currentTimeline: AccountTimelineSummary;
   onClose: () => void;
+  onEdit: (receipt: Receipt) => void;
   onMarkSent: (receiptId: string, channel: DeliveryChannel, note?: string) => void;
   onMarkUnsent: (receiptId: string) => void;
 }
@@ -34,9 +48,11 @@ const SHEET_WIDTH = 760;
 
 export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   receipt,
+  allReceipts,
   settings,
-  timeline,
+  currentTimeline,
   onClose,
+  onEdit,
   onMarkSent,
   onMarkUnsent,
 }) => {
@@ -46,14 +62,31 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
 
   const [previewScale, setPreviewScale] = useState(1);
   const [sheetHeight, setSheetHeight] = useState(960);
+  const [cutoffMode, setCutoffMode] = useState<'today' | 'receipt'>('today');
 
-  const [exporting, setExporting] = useState<'pdf' | 'png' | null>(null);
+  const [exporting, setExporting] = useState<'pdf' | 'png' | 'copy' | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const [copiedImg, setCopiedImg] = useState(false);
   const [deliveryChannel, setDeliveryChannel] = useState<DeliveryChannel>(
     receipt.delivery.channel || 'WhatsApp',
   );
   const [deliveryNote, setDeliveryNote] = useState(receipt.delivery.note || '');
   const [toast, setToast] = useState<string | null>(null);
+
+  const todayISO = getTodayLocalISO();
+
+  const { activeTimeline, effectiveRefISO } = useMemo(() => {
+    if (cutoffMode === 'today') {
+      return { activeTimeline: currentTimeline, effectiveRefISO: todayISO };
+    }
+    const periodEnd = endOfPeriodISO(receipt.period);
+    const historicalISO =
+      receipt.paymentDate > periodEnd ? receipt.paymentDate : receipt.paymentDate || periodEnd;
+    return {
+      activeTimeline: buildAccountTimeline(allReceipts, settings, historicalISO, historicalISO),
+      effectiveRefISO: historicalISO,
+    };
+  }, [cutoffMode, currentTimeline, todayISO, receipt, allReceipts, settings]);
 
   useEffect(() => {
     const updateScale = () => {
@@ -80,11 +113,30 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
       observer.disconnect();
       window.removeEventListener('resize', updateScale);
     };
-  }, [receipt, settings, timeline]);
+  }, [receipt, settings, activeTimeline]);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3200);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const handleCopyImage = async () => {
+    if (!captureRef.current) return;
+    setExporting('copy');
+    try {
+      await copyElementImageToClipboard(captureRef.current);
+      setCopiedImg(true);
+      setTimeout(() => setCopiedImg(false), 2600);
+      showToast('Imagen copiada al portapapeles. Pégala con Cmd+V (o Ctrl+V) en WhatsApp.');
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo copiar directo; usa "Descargar Imagen (PNG)".',
+      );
+    } finally {
+      setExporting(null);
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -110,7 +162,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   };
 
   const handleCopyWhatsAppText = async () => {
-    const text = buildReceiptWhatsAppMessage(receipt, settings, timeline);
+    const text = buildReceiptWhatsAppMessage(receipt, settings, activeTimeline);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedMsg(true);
@@ -122,7 +174,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   };
 
   const handleOpenWhatsApp = () => {
-    const text = buildReceiptWhatsAppMessage(receipt, settings, timeline);
+    const text = buildReceiptWhatsAppMessage(receipt, settings, activeTimeline);
     const url = buildWhatsAppShareUrl(settings.tenantPhone, text);
     window.open(url, '_blank', 'noopener,noreferrer');
     if (!receipt.delivery.sent) {
@@ -133,14 +185,19 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-3 sm:p-5 overflow-y-auto print:static print:bg-white print:p-0 print:overflow-visible">
-      {/* Off-screen unscaled render target for crisp PNG/PDF capture */}
+      {/* Off-screen unscaled render target for crisp PNG/PDF/Clipboard capture */}
       <div
         aria-hidden="true"
         className="no-print"
         style={{ position: 'fixed', left: '-10000px', top: 0, pointerEvents: 'none' }}
       >
         <div ref={captureRef}>
-          <ReceiptDocument receipt={receipt} settings={settings} timeline={timeline} />
+          <ReceiptDocument
+            receipt={receipt}
+            settings={settings}
+            timeline={activeTimeline}
+            referenceDateISO={effectiveRefISO}
+          />
         </div>
       </div>
 
@@ -148,10 +205,15 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
         {/* Modal Top Bar */}
         <div className="no-print flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-stone-200 bg-stone-50">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-bold text-stone-900">
                 {receipt.folio} · {formatMonthYear(receipt.period)}
               </h2>
+              {receipt.paymentKind === 'partial' && (
+                <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                  Abono parcial
+                </span>
+              )}
               {receipt.delivery.sent ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -164,11 +226,38 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
               )}
             </div>
             <p className="text-xs text-stone-500 mt-0.5">
-              Descárgalo como PDF o imagen PNG para enviarlo directo por WhatsApp.
+              Copia la imagen para pegarla directo con Cmd+V en WhatsApp, o descárgala en PNG / PDF.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {receipt.status === 'active' && (
+              <button
+                type="button"
+                onClick={() => onEdit(receipt)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Editar
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCopyImage}
+              disabled={exporting !== null}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              {copiedImg ? (
+                <Check className="w-4 h-4" />
+              ) : (
+                <ClipboardCopy className="w-4 h-4" />
+              )}
+              {exporting === 'copy'
+                ? 'Copiando...'
+                : copiedImg
+                  ? '¡Imagen copiada!'
+                  : 'Copiar Imagen'}
+            </button>
             <button
               type="button"
               onClick={handleDownloadPng}
@@ -176,7 +265,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50"
             >
               <ImageIcon className="w-4 h-4" />
-              {exporting === 'png' ? 'Generando...' : 'Descargar Imagen (PNG)'}
+              {exporting === 'png' ? 'Generando...' : 'PNG'}
             </button>
             <button
               type="button"
@@ -185,7 +274,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
-              {exporting === 'pdf' ? 'Generando...' : 'Descargar PDF'}
+              {exporting === 'pdf' ? 'Generando...' : 'PDF'}
             </button>
             <button
               type="button"
@@ -209,7 +298,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
         {/* Toast */}
         {toast && (
           <div className="no-print bg-teal-50 border-b border-teal-200 text-teal-900 px-5 py-2 text-xs font-medium flex items-center gap-2">
-            <Check className="w-4 h-4 text-teal-700" />
+            <Check className="w-4 h-4 text-teal-700 shrink-0" />
             {toast}
           </div>
         )}
@@ -237,21 +326,56 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
                   transformOrigin: 'top left',
                 }}
               >
-                <ReceiptDocument receipt={receipt} settings={settings} timeline={timeline} />
+                <ReceiptDocument
+                  receipt={receipt}
+                  settings={settings}
+                  timeline={activeTimeline}
+                  referenceDateISO={effectiveRefISO}
+                />
               </div>
             </div>
           </div>
 
-          {/* Delivery & Clarifications Sidebar */}
+          {/* Delivery & Cutoff Options Sidebar */}
           <div className="no-print bg-white rounded-xl border border-stone-200 p-4 space-y-4">
-            <div>
-              <h3 className="text-sm font-bold text-stone-900">Enviar y registrar entrega</h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                Lleva control exacto de cuándo se envió este recibo para cualquier aclaración.
+            {/* Cutoff Selector */}
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-stone-900">
+                Corte del estado de cuenta
+              </div>
+              <div className="grid grid-cols-2 gap-1 bg-stone-100 p-1 rounded-lg text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setCutoffMode('today')}
+                  className={`py-1.5 px-2 rounded-md transition-colors ${
+                    cutoffMode === 'today'
+                      ? 'bg-white text-stone-900 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  Al día de hoy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCutoffMode('receipt')}
+                  className={`py-1.5 px-2 rounded-md transition-colors ${
+                    cutoffMode === 'receipt'
+                      ? 'bg-white text-stone-900 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  A la fecha de pago
+                </button>
+              </div>
+              <p className="text-[11px] text-stone-500">
+                {cutoffMode === 'today'
+                  ? 'Muestra cómo van hoy (ideal al enviarles comprobante).'
+                  : 'Congela la tabla de meses al día en que se pagó este recibo.'}
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="border-t border-stone-200 pt-3 space-y-2">
+              <h3 className="text-xs font-bold text-stone-900">Enviar por WhatsApp</h3>
               <button
                 type="button"
                 onClick={handleOpenWhatsApp}
@@ -265,7 +389,11 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
                 onClick={handleCopyWhatsAppText}
                 className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
               >
-                {copiedMsg ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                {copiedMsg ? (
+                  <Check className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
                 {copiedMsg ? 'Mensaje copiado' : 'Copiar texto del recibo'}
               </button>
             </div>

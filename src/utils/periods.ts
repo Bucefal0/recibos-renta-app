@@ -74,7 +74,7 @@ export function addMonths(period: string, delta: number): string {
   const { year, month } = parsePeriod(period);
   const total = year * 12 + (month - 1) + delta;
   const newYear = Math.floor(total / 12);
-  const newMonth = (total % 12 + 12) % 12 + 1;
+  const newMonth = ((total % 12) + 12) % 12 + 1;
   return `${newYear}-${pad2(newMonth)}`;
 }
 
@@ -99,11 +99,26 @@ export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-export function computeDueDate(period: string, dueDay: number): string {
+export function computeDueDate(period: string, dayOfMonth: number): string {
   const { year, month } = parsePeriod(period);
   const maxDay = daysInMonth(year, month);
-  const clampedDay = Math.min(Math.max(1, Math.round(dueDay || 1)), maxDay);
+  const clampedDay = Math.min(Math.max(1, Math.round(dayOfMonth || 1)), maxDay);
   return `${year}-${pad2(month)}-${pad2(clampedDay)}`;
+}
+
+export function getEffectiveGraceDay(settings: LeaseSettings): number {
+  const due = Math.min(31, Math.max(1, Math.round(settings.dueDay || 1)));
+  const rawGrace = settings.graceDay ?? due;
+  return Math.min(31, Math.max(due, Math.round(rawGrace)));
+}
+
+export function computeGraceDate(period: string, settings: LeaseSettings): string {
+  return computeDueDate(period, getEffectiveGraceDay(settings));
+}
+
+export function endOfPeriodISO(period: string): string {
+  const { year, month } = parsePeriod(period);
+  return `${year}-${pad2(month)}-${pad2(daysInMonth(year, month))}`;
 }
 
 export function diffDaysISO(laterISO: string, earlierISO: string): number {
@@ -163,23 +178,91 @@ export function formatFolio(prefix: string, periodOrYear: string | number, seq: 
   return `${cleanPrefix}-${year}-${String(Math.max(1, seq)).padStart(3, '0')}`;
 }
 
+export function describePaymentTiming(
+  paymentDate: string,
+  dueDate: string,
+  graceDate: string,
+): {
+  isLate: boolean;
+  daysAfterDue: number;
+  daysAfterGrace: number;
+  shortLabel: string;
+  longLabel: string;
+} {
+  const daysAfterDue = diffDaysISO(paymentDate, dueDate);
+  const daysAfterGrace = diffDaysISO(paymentDate, graceDate);
+  const hasGraceWindow = graceDate > dueDate;
+
+  if (daysAfterDue <= 0) {
+    return {
+      isLate: false,
+      daysAfterDue,
+      daysAfterGrace,
+      shortLabel: 'Puntual',
+      longLabel: 'Pagado puntualmente en fecha de cobro',
+    };
+  }
+
+  if (hasGraceWindow && daysAfterGrace <= 0) {
+    const graceDayNum = parseDateISO(graceDate).day;
+    return {
+      isLate: false,
+      daysAfterDue,
+      daysAfterGrace,
+      shortLabel: `En plazo (1–${graceDayNum})`,
+      longLabel: `Pagado dentro del plazo contractual (primeros ${graceDayNum} días)`,
+    };
+  }
+
+  const effectiveLateDays = hasGraceWindow ? daysAfterGrace : daysAfterDue;
+  const refLabel = hasGraceWindow
+    ? `del límite contractual (${formatDateShort(graceDate)})`
+    : `de la fecha límite (${formatDateShort(dueDate)})`;
+
+  return {
+    isLate: true,
+    daysAfterDue,
+    daysAfterGrace,
+    shortLabel: `${effectiveLateDays} ${effectiveLateDays === 1 ? 'día' : 'días'} después del plazo`,
+    longLabel: `Pagado ${effectiveLateDays} ${effectiveLateDays === 1 ? 'día' : 'días'} después ${refLabel}`,
+  };
+}
+
+/**
+ * Builds the monthly account timeline up to referenceDateISO.
+ * If historicalCutoffReceipt is provided, only receipts paid/issued up to that cutoff are included.
+ */
 export function buildAccountTimeline(
   receipts: Receipt[],
   settings: LeaseSettings,
   referenceDateISO = getTodayLocalISO(),
+  historicalCutoffISO?: string,
 ): AccountTimelineSummary {
-  const activeReceipts = receipts.filter((r) => r.status === 'active');
-  const byPeriod = new Map<string, Receipt>();
+  const effectiveRefISO = historicalCutoffISO || referenceDateISO;
 
+  const activeReceipts = receipts.filter((r) => {
+    if (r.status !== 'active') return false;
+    if (!historicalCutoffISO) return true;
+    return r.paymentDate <= historicalCutoffISO || r.period <= historicalCutoffISO.slice(0, 7);
+  });
+
+  const byPeriod = new Map<string, Receipt[]>();
   for (const r of activeReceipts) {
-    const existing = byPeriod.get(r.period);
-    if (!existing || r.createdAt > existing.createdAt) {
-      byPeriod.set(r.period, r);
-    }
+    const list = byPeriod.get(r.period) || [];
+    list.push(r);
+    byPeriod.set(r.period, list);
   }
 
-  const refMonth = referenceDateISO.slice(0, 7);
-  let maxMonth = comparePeriods(refMonth, settings.startMonth) >= 0 ? refMonth : settings.startMonth;
+  for (const list of byPeriod.values()) {
+    list.sort((a, b) => {
+      const dateCmp = a.paymentDate.localeCompare(b.paymentDate);
+      return dateCmp !== 0 ? dateCmp : a.createdAt.localeCompare(b.createdAt);
+    });
+  }
+
+  const refMonth = effectiveRefISO.slice(0, 7);
+  let maxMonth =
+    comparePeriods(refMonth, settings.startMonth) >= 0 ? refMonth : settings.startMonth;
   for (const period of byPeriod.keys()) {
     if (comparePeriods(period, maxMonth) > 0) {
       maxMonth = period;
@@ -190,40 +273,128 @@ export function buildAccountTimeline(
   const items: MonthTimelineItem[] = [];
 
   let paidCount = 0;
+  let partialCount = 0;
+  let inGraceCount = 0;
   let pendingOverdueCount = 0;
   let upcomingCount = 0;
   const pendingPeriods: string[] = [];
+  const overduePeriods: string[] = [];
   let latestPaidPeriod: string | undefined;
+  let totalPendingBalance = 0;
 
   for (const period of periods) {
-    const receipt = byPeriod.get(period);
+    const periodReceipts = byPeriod.get(period) || [];
     const dueDate = computeDueDate(period, settings.dueDay);
+    const graceDate = computeGraceDate(period, settings);
 
-    if (receipt) {
+    const latestReceipt =
+      periodReceipts.length > 0 ? periodReceipts[periodReceipts.length - 1] : undefined;
+
+    const paidRentAmount = periodReceipts.reduce((sum, r) => sum + (r.baseRent || 0), 0);
+    const totalCollectedForPeriod = periodReceipts.reduce(
+      (sum, r) => sum + (r.totalAmount || 0),
+      0,
+    );
+
+    const expectedRent =
+      periodReceipts.find((r) => (r.expectedMonthlyRent ?? 0) > 0)?.expectedMonthlyRent ||
+      settings.monthlyRent ||
+      paidRentAmount;
+
+    const hasFullReceipt = periodReceipts.some((r) => (r.paymentKind || 'full') === 'full');
+    const isFullyPaid =
+      periodReceipts.length > 0 &&
+      (hasFullReceipt || (expectedRent > 0 && paidRentAmount >= expectedRent - 0.01));
+
+    if (isFullyPaid && latestReceipt) {
       paidCount += 1;
       latestPaidPeriod = period;
+      const effectiveDue = latestReceipt.dueDate || dueDate;
       items.push({
         period,
-        dueDate: receipt.dueDate || dueDate,
+        dueDate: effectiveDue,
+        graceDate,
         status: 'paid',
-        receipt,
-        daysAfterDue: diffDaysISO(receipt.paymentDate, receipt.dueDate || dueDate),
+        receipt: latestReceipt,
+        receipts: periodReceipts,
+        expectedRent,
+        paidRentAmount,
+        totalCollectedForPeriod,
+        remainingBalance: 0,
+        daysAfterDue: diffDaysISO(latestReceipt.paymentDate, effectiveDue),
+        daysAfterGrace: diffDaysISO(latestReceipt.paymentDate, graceDate),
       });
-    } else if (referenceDateISO >= dueDate) {
-      pendingOverdueCount += 1;
+    } else if (periodReceipts.length > 0 && latestReceipt) {
+      // Partial payment(s) recorded, balance still open
+      partialCount += 1;
+      const remaining = Math.max(0, expectedRent - paidRentAmount);
+      totalPendingBalance += remaining;
       pendingPeriods.push(period);
+      if (effectiveRefISO > graceDate) {
+        overduePeriods.push(period);
+      }
       items.push({
         period,
         dueDate,
+        graceDate,
+        status: 'partial',
+        receipt: latestReceipt,
+        receipts: periodReceipts,
+        expectedRent,
+        paidRentAmount,
+        totalCollectedForPeriod,
+        remainingBalance: remaining,
+        daysAfterDue: diffDaysISO(latestReceipt.paymentDate, dueDate),
+        daysAfterGrace: diffDaysISO(latestReceipt.paymentDate, graceDate),
+        daysSinceGrace:
+          effectiveRefISO > graceDate ? diffDaysISO(effectiveRefISO, graceDate) : 0,
+      });
+    } else if (effectiveRefISO > graceDate) {
+      pendingOverdueCount += 1;
+      pendingPeriods.push(period);
+      overduePeriods.push(period);
+      totalPendingBalance += Math.max(0, settings.monthlyRent);
+      items.push({
+        period,
+        dueDate,
+        graceDate,
         status: 'pending_overdue',
-        daysSinceDue: diffDaysISO(referenceDateISO, dueDate),
+        receipts: [],
+        expectedRent: settings.monthlyRent,
+        paidRentAmount: 0,
+        totalCollectedForPeriod: 0,
+        remainingBalance: Math.max(0, settings.monthlyRent),
+        daysSinceGrace: diffDaysISO(effectiveRefISO, graceDate),
+      });
+    } else if (effectiveRefISO >= dueDate) {
+      // Inside days 1..graceDay of the month
+      inGraceCount += 1;
+      pendingPeriods.push(period);
+      totalPendingBalance += Math.max(0, settings.monthlyRent);
+      items.push({
+        period,
+        dueDate,
+        graceDate,
+        status: 'in_grace',
+        receipts: [],
+        expectedRent: settings.monthlyRent,
+        paidRentAmount: 0,
+        totalCollectedForPeriod: 0,
+        remainingBalance: Math.max(0, settings.monthlyRent),
+        daysSinceGrace: 0,
       });
     } else {
       upcomingCount += 1;
       items.push({
         period,
         dueDate,
+        graceDate,
         status: 'upcoming',
+        receipts: [],
+        expectedRent: settings.monthlyRent,
+        paidRentAmount: 0,
+        totalCollectedForPeriod: 0,
+        remainingBalance: Math.max(0, settings.monthlyRent),
       });
     }
   }
@@ -236,11 +407,15 @@ export function buildAccountTimeline(
   return {
     items,
     paidCount,
+    partialCount,
+    inGraceCount,
     pendingOverdueCount,
     upcomingCount,
     pendingPeriods,
+    overduePeriods,
     latestPaidPeriod,
     totalCollected,
+    totalPendingBalance,
     nextSuggestedPeriod,
   };
 }

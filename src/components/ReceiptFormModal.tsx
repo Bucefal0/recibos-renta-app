@@ -1,22 +1,31 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
-import { ExtraConcept, LeaseSettings, PaymentMethod, Receipt } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Info, Plus, Trash2, X } from 'lucide-react';
+import {
+  AccountTimelineSummary,
+  ExtraConcept,
+  LeaseSettings,
+  PaymentKind,
+  PaymentMethod,
+  Receipt,
+} from '../types';
 import {
   computeDueDate,
-  diffDaysISO,
+  computeGraceDate,
+  describePaymentTiming,
   formatCurrency,
-  formatDateLong,
   formatFolio,
   formatMonthYear,
+  getEffectiveGraceDay,
   getTodayLocalISO,
 } from '../utils/periods';
 
 interface ReceiptFormModalProps {
   initialPeriod: string;
+  editingReceipt?: Receipt | null;
   settings: LeaseSettings;
-  existingActivePeriods: Set<string>;
+  timeline: AccountTimelineSummary;
   onClose: () => void;
-  onSave: (receipt: Receipt) => void;
+  onSave: (receipt: Receipt, isEdit: boolean) => void;
 }
 
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -28,32 +37,97 @@ const PAYMENT_METHODS: PaymentMethod[] = [
 
 export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
   initialPeriod,
+  editingReceipt = null,
   settings,
-  existingActivePeriods,
+  timeline,
   onClose,
   onSave,
 }) => {
+  const isEdit = Boolean(editingReceipt);
   const todayISO = getTodayLocalISO();
-  const [period, setPeriod] = useState(initialPeriod);
-  const [paymentDate, setPaymentDate] = useState(todayISO);
-  const [issuedDate, setIssuedDate] = useState(todayISO);
-  const [baseRent, setBaseRent] = useState<string>(
-    settings.monthlyRent > 0 ? String(settings.monthlyRent) : '',
+
+  const [period, setPeriod] = useState(editingReceipt?.period || initialPeriod);
+  const [paymentDate, setPaymentDate] = useState(editingReceipt?.paymentDate || todayISO);
+  const [issuedDate, setIssuedDate] = useState(editingReceipt?.issuedDate || todayISO);
+  const [paymentKind, setPaymentKind] = useState<PaymentKind>(
+    editingReceipt?.paymentKind || 'full',
   );
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Transferencia / SPEI');
-  const [paymentReference, setPaymentReference] = useState('');
-  const [notes, setNotes] = useState('');
-  const [extraConcepts, setExtraConcepts] = useState<ExtraConcept[]>([]);
-  const [markAsSentNow, setMarkAsSentNow] = useState(false);
+  const [baseRent, setBaseRent] = useState<string>(() => {
+    if (editingReceipt) return String(editingReceipt.baseRent);
+    const item = timeline.items.find((i) => i.period === initialPeriod);
+    if (item?.status === 'partial' && item.remainingBalance > 0) {
+      return String(item.remainingBalance);
+    }
+    return settings.monthlyRent > 0 ? String(settings.monthlyRent) : '';
+  });
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    editingReceipt?.paymentMethod || 'Transferencia / SPEI',
+  );
+  const [paymentReference, setPaymentReference] = useState(
+    editingReceipt?.paymentReference || '',
+  );
+  const [notes, setNotes] = useState(editingReceipt?.notes || '');
+  const [extraConcepts, setExtraConcepts] = useState<ExtraConcept[]>(
+    editingReceipt?.extraConcepts ? editingReceipt.extraConcepts.map((c) => ({ ...c })) : [],
+  );
+  const [markAsSentNow, setMarkAsSentNow] = useState(
+    editingReceipt ? editingReceipt.delivery.sent : false,
+  );
+
+  // When changing period while creating a new receipt, auto-adapt if target period has a partial balance
+  useEffect(() => {
+    if (isEdit) return;
+    const item = timeline.items.find((i) => i.period === period);
+    if (item?.status === 'partial' && item.remainingBalance > 0) {
+      setPaymentKind('partial');
+      setBaseRent(String(item.remainingBalance));
+    } else {
+      setPaymentKind('full');
+      setBaseRent(settings.monthlyRent > 0 ? String(settings.monthlyRent) : '');
+    }
+  }, [period, isEdit, timeline.items, settings.monthlyRent]);
 
   const dueDate = useMemo(
     () => computeDueDate(period, settings.dueDay),
     [period, settings.dueDay],
   );
-  const daysAfterDue = useMemo(
-    () => (paymentDate ? diffDaysISO(paymentDate, dueDate) : 0),
-    [paymentDate, dueDate],
+  const graceDate = useMemo(
+    () => computeGraceDate(period, settings),
+    [period, settings],
   );
+  const graceDay = getEffectiveGraceDay(settings);
+
+  const timing = useMemo(
+    () =>
+      paymentDate
+        ? describePaymentTiming(paymentDate, dueDate, graceDate)
+        : { isLate: false, longLabel: '' },
+    [paymentDate, dueDate, graceDate],
+  );
+
+  const periodStatusInfo = useMemo(() => {
+    const item = timeline.items.find((i) => i.period === period);
+    if (!item) return { alreadyFullyPaid: false, partialRemaining: 0, otherReceiptsCount: 0 };
+
+    const otherReceipts = item.receipts.filter((r) => r.id !== editingReceipt?.id);
+    if (otherReceipts.length === 0) {
+      return { alreadyFullyPaid: false, partialRemaining: 0, otherReceiptsCount: 0 };
+    }
+
+    const otherHasFull = otherReceipts.some((r) => (r.paymentKind || 'full') === 'full');
+    const otherPaidSum = otherReceipts.reduce((s, r) => s + (r.baseRent || 0), 0);
+    const expected = item.expectedRent || settings.monthlyRent;
+    const alreadyFullyPaid =
+      otherHasFull || (expected > 0 && otherPaidSum >= expected - 0.01);
+    const partialRemaining = Math.max(0, expected - otherPaidSum);
+
+    return {
+      alreadyFullyPaid,
+      partialRemaining,
+      otherReceiptsCount: otherReceipts.length,
+      otherPaidSum,
+    };
+  }, [timeline.items, period, editingReceipt?.id, settings.monthlyRent]);
 
   const parsedBaseRent = Number(baseRent) || 0;
   const totalAmount = useMemo(() => {
@@ -61,13 +135,14 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
     return Math.max(0, parsedBaseRent + extrasSum);
   }, [parsedBaseRent, extraConcepts]);
 
-  const previewFolio = formatFolio(settings.receiptPrefix, period, settings.nextFolioNumber);
-  const alreadyHasReceipt = existingActivePeriods.has(period);
+  const previewFolio = editingReceipt
+    ? editingReceipt.folio
+    : formatFolio(settings.receiptPrefix, period, settings.nextFolioNumber);
 
-  const handleAddExtra = () => {
+  const handleAddExtra = (presetLabel = '', presetAmount = 0) => {
     setExtraConcepts((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), label: '', amount: 0 },
+      { id: crypto.randomUUID(), label: presetLabel, amount: presetAmount },
     ]);
   };
 
@@ -81,39 +156,50 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
     setExtraConcepts((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const tenPercentFee = Math.round((settings.monthlyRent || parsedBaseRent) * 0.1 * 100) / 100;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (periodStatusInfo.alreadyFullyPaid) return;
+
     const nowIso = new Date().toISOString();
     const cleanExtras = extraConcepts
       .filter((c) => c.label.trim() && Number.isFinite(c.amount) && c.amount !== 0)
       .map((c) => ({ ...c, label: c.label.trim() }));
 
+    const delivery = editingReceipt
+      ? markAsSentNow
+        ? editingReceipt.delivery.sent
+          ? editingReceipt.delivery
+          : { sent: true, channel: 'WhatsApp' as const, sentAt: nowIso }
+        : { sent: false }
+      : markAsSentNow
+        ? { sent: true, channel: 'WhatsApp' as const, sentAt: nowIso }
+        : { sent: false };
+
     const receipt: Receipt = {
-      id: crypto.randomUUID(),
+      id: editingReceipt?.id || crypto.randomUUID(),
       folio: previewFolio,
       period,
       dueDate,
       paymentDate,
       issuedDate,
+      paymentKind,
+      expectedMonthlyRent:
+        editingReceipt?.expectedMonthlyRent || settings.monthlyRent || parsedBaseRent,
       baseRent: parsedBaseRent,
       extraConcepts: cleanExtras,
       totalAmount,
       paymentMethod,
       paymentReference: paymentReference.trim(),
       notes: notes.trim(),
-      status: 'active',
-      delivery: markAsSentNow
-        ? {
-            sent: true,
-            channel: 'WhatsApp',
-            sentAt: nowIso,
-          }
-        : { sent: false },
-      createdAt: nowIso,
+      status: editingReceipt?.status || 'active',
+      delivery,
+      createdAt: editingReceipt?.createdAt || nowIso,
       updatedAt: nowIso,
     };
 
-    onSave(receipt);
+    onSave(receipt, isEdit);
   };
 
   return (
@@ -121,9 +207,11 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
       <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 bg-stone-50">
           <div>
-            <h2 className="text-base font-bold text-stone-900">Registrar pago y generar recibo</h2>
+            <h2 className="text-base font-bold text-stone-900">
+              {isEdit ? `Editar recibo ${previewFolio}` : 'Registrar pago y generar recibo'}
+            </h2>
             <p className="text-xs text-stone-500">
-              Folio asignado: <span className="font-semibold text-stone-800">{previewFolio}</span>
+              Folio: <span className="font-semibold text-stone-800">{previewFolio}</span>
             </p>
           </div>
           <button
@@ -135,13 +223,31 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
-          {alreadyHasReceipt && (
-            <div className="flex items-start gap-2.5 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+          {periodStatusInfo.alreadyFullyPaid && (
+            <div className="flex items-start gap-2.5 rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs text-rose-900">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div>
-                Ya existe un recibo activo para <strong>{formatMonthYear(period)}</strong>. Si
-                deseas reemplazarlo, cancela primero el anterior en Historial o cambia de mes.
+                <strong>{formatMonthYear(period)} ya está liquidado.</strong> Para corregir fecha,
+                monto o referencia sin duplicar el cobro, abre ese recibo y haz clic en{' '}
+                <strong>Editar</strong> (o selecciona otro mes arriba).
+              </div>
+            </div>
+          )}
+
+          {!periodStatusInfo.alreadyFullyPaid && periodStatusInfo.otherReceiptsCount > 0 && (
+            <div className="flex items-start gap-2.5 rounded-lg bg-blue-50 border border-blue-200 p-3 text-xs text-blue-900">
+              <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <div>
+                Este mes ya tiene abono(s) por{' '}
+                <strong>
+                  {formatCurrency(periodStatusInfo.otherPaidSum || 0, settings.currency)}
+                </strong>
+                . Saldo restante para liquidar {formatMonthYear(period)}:{' '}
+                <strong>
+                  {formatCurrency(periodStatusInfo.partialRemaining, settings.currency)}
+                </strong>
+                .
               </div>
             </div>
           )}
@@ -159,7 +265,8 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
               <span className="text-[11px] text-stone-500 mt-1 block">
-                {formatMonthYear(period)} (cobro día {settings.dueDay})
+                {formatMonthYear(period)} (cobro día {settings.dueDay}
+                {graceDay > settings.dueDay ? `, plazo al día ${graceDay}` : ''})
               </span>
             </div>
 
@@ -176,29 +283,66 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
               />
               <span
                 className={`text-[11px] mt-1 block font-medium ${
-                  daysAfterDue > 0 ? 'text-amber-700' : 'text-emerald-700'
+                  timing.isLate ? 'text-amber-700' : 'text-emerald-700'
                 }`}
               >
-                {daysAfterDue <= 0
-                  ? `En fecha límite (${formatDateLong(dueDate)})`
-                  : `${daysAfterDue} ${daysAfterDue === 1 ? 'día' : 'días'} después del ${formatDateLong(dueDate)}`}
+                {timing.longLabel}
               </span>
+            </div>
+          </div>
+
+          {/* Payment Kind: Full vs Partial */}
+          <div>
+            <label className="block text-xs font-semibold text-stone-700 mb-1">
+              Modalidad del pago
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentKind('full');
+                  if (!isEdit && settings.monthlyRent > 0 && periodStatusInfo.otherReceiptsCount === 0) {
+                    setBaseRent(String(settings.monthlyRent));
+                  }
+                }}
+                disabled={periodStatusInfo.otherReceiptsCount > 0}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                  paymentKind === 'full'
+                    ? 'bg-teal-50 border-teal-600 text-teal-900'
+                    : 'bg-white border-stone-300 text-stone-600 hover:bg-stone-50'
+                } disabled:opacity-40`}
+              >
+                Mensualidad completa
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentKind('partial')}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                  paymentKind === 'partial'
+                    ? 'bg-blue-50 border-blue-600 text-blue-900'
+                    : 'bg-white border-stone-300 text-stone-600 hover:bg-stone-50'
+                }`}
+              >
+                Abono parcial
+              </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Renta base ({settings.currency})
+                {paymentKind === 'partial'
+                  ? `Monto abonado a renta (${settings.currency})`
+                  : `Renta base (${settings.currency})`}
               </label>
               <input
                 type="number"
                 step="0.01"
-                min="0"
+                min="0.01"
                 required
                 value={baseRent}
                 onChange={(e) => setBaseRent(e.target.value)}
-                placeholder="Ej. 10000"
+                placeholder="Ej. 3500"
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </div>
@@ -217,20 +361,44 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
             </div>
           </div>
 
-          {/* Extra concepts */}
+          {/* Extra concepts + quick contractual buttons */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-semibold text-stone-700">
                 Conceptos adicionales o descuentos (opcional)
               </label>
-              <button
-                type="button"
-                onClick={handleAddExtra}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Agregar concepto
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {tenPercentFee > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleAddExtra('Interés moratorio 10% (Cláusula 3ª)', tenPercentFee)
+                      }
+                      className="px-2 py-1 rounded-md text-[11px] font-medium bg-stone-100 text-stone-700 hover:bg-stone-200"
+                    >
+                      +10% mora (${tenPercentFee})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleAddExtra('Cargo 10% pago en abonos (Cláusula 14ª)', tenPercentFee)
+                      }
+                      className="px-2 py-1 rounded-md text-[11px] font-medium bg-stone-100 text-stone-700 hover:bg-stone-200"
+                    >
+                      +10% abonos (${tenPercentFee})
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleAddExtra()}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Concepto libre
+                </button>
+              </div>
             </div>
             {extraConcepts.map((extra) => (
               <div key={extra.id} className="flex items-center gap-2">
@@ -302,7 +470,7 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ej. Pago recibido completo por transferencia"
+              placeholder="Ej. Abono 1 de 2 acordado"
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
@@ -319,7 +487,7 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
 
           <div className="flex items-center justify-between rounded-xl bg-stone-900 text-white px-4 py-3">
             <div>
-              <div className="text-[11px] text-stone-300">Total del recibo</div>
+              <div className="text-[11px] text-stone-300">Total del comprobante</div>
               <div className="text-lg font-bold">
                 {formatCurrency(totalAmount, settings.currency)}
               </div>
@@ -334,9 +502,10 @@ export const ReceiptFormModal: React.FC<ReceiptFormModalProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-teal-600 text-white hover:bg-teal-500"
+                disabled={periodStatusInfo.alreadyFullyPaid}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-teal-600 text-white hover:bg-teal-500 disabled:opacity-40"
               >
-                Guardar y ver recibo
+                {isEdit ? 'Guardar cambios' : 'Guardar y ver recibo'}
               </button>
             </div>
           </div>

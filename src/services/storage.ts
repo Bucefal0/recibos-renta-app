@@ -2,6 +2,7 @@ import { AppData, GitHubSyncConfig, LeaseSettings } from '../types';
 
 const DATA_STORAGE_KEY = 'recibos_renta_app_data_v1';
 const GITHUB_CONFIG_KEY = 'recibos_renta_github_config_v1';
+const DIRTY_SYNC_KEY = 'recibos_renta_dirty_sync_v1';
 
 export const DEFAULT_SETTINGS: LeaseSettings = {
   landlordName: '',
@@ -14,14 +15,18 @@ export const DEFAULT_SETTINGS: LeaseSettings = {
   monthlyRent: 0,
   currency: 'MXN',
   dueDay: 1,
+  graceDay: 5,
   startMonth: '2026-05',
+  contractEndMonth: '2027-05',
   receiptPrefix: 'REC',
   nextFolioNumber: 1,
   signatureDataUrl: null,
   showDaysAfterDueOnReceipt: true,
   footerNote:
-    'Este recibo acredita únicamente el pago del periodo señalado. No es un comprobante fiscal (CFDI).',
-  contractNote: 'Fecha de cobro pactada: día 1 de cada mes.',
+    'Este recibo acredita únicamente el pago del importe y periodo señalados; el pago de un mes no presume la liquidación de mensualidades anteriores o posteriores. Comprobante interno sin validez fiscal (CFDI).',
+  contractNote:
+    'Pago mensual adelantado el día 1 de cada mes (plazo sin mora: primeros 5 días naturales).',
+  internalLeaseNotes: '',
 };
 
 export const DEFAULT_GITHUB_CONFIG: GitHubSyncConfig = {
@@ -66,6 +71,26 @@ export function saveLocalAppData(data: AppData): void {
     localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(data));
   } catch {
     // Ignore quota errors cleanly; user still has export/GitHub sync.
+  }
+}
+
+export function loadDirtySyncFlag(): boolean {
+  try {
+    return localStorage.getItem(DIRTY_SYNC_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveDirtySyncFlag(dirty: boolean): void {
+  try {
+    if (dirty) {
+      localStorage.setItem(DIRTY_SYNC_KEY, '1');
+    } else {
+      localStorage.removeItem(DIRTY_SYNC_KEY);
+    }
+  } catch {
+    // Ignore.
   }
 }
 

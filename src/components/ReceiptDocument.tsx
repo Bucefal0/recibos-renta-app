@@ -2,12 +2,15 @@ import React from 'react';
 import { AccountTimelineSummary, LeaseSettings, Receipt } from '../types';
 import { amountToSpanishWords } from '../utils/numberToWords';
 import {
-  diffDaysISO,
+  computeDueDate,
+  computeGraceDate,
+  describePaymentTiming,
   formatCurrency,
   formatDateLong,
   formatDateShort,
   formatMonthShortYear,
   formatMonthYear,
+  getEffectiveGraceDay,
   getTodayLocalISO,
 } from '../utils/periods';
 
@@ -25,9 +28,15 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
   referenceDateISO = getTodayLocalISO(),
 }) => {
   const isCancelled = receipt.status === 'cancelled';
+  const isPartial = receipt.paymentKind === 'partial';
   const periodLabel = formatMonthYear(receipt.period);
-  const dueDate = receipt.dueDate;
-  const daysAfterDue = diffDaysISO(receipt.paymentDate, dueDate);
+  const dueDate = receipt.dueDate || computeDueDate(receipt.period, settings.dueDay);
+  const graceDate = computeGraceDate(receipt.period, settings);
+  const graceDay = getEffectiveGraceDay(settings);
+  const hasGraceWindow = graceDate > dueDate;
+
+  const timing = describePaymentTiming(receipt.paymentDate, dueDate, graceDate);
+  const periodTimelineItem = timeline.items.find((i) => i.period === receipt.period);
 
   // Keep up to the 16 most recent months in the compact grid so single-page export always fits cleanly.
   const maxMonthsInGrid = 16;
@@ -39,14 +48,13 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
     hiddenEarlierCount > 0 &&
     timeline.items.slice(0, hiddenEarlierCount).every((item) => item.status === 'paid');
 
-  const timingLabel = (() => {
-    if (!settings.showDaysAfterDueOnReceipt) return null;
-    if (daysAfterDue <= 0) return 'Pagado en fecha límite';
-    if (daysAfterDue === 1) return 'Pagado 1 día después de la fecha límite';
-    return `Pagado ${daysAfterDue} días después de la fecha límite`;
-  })();
-
-  const pendingLabels = timeline.pendingPeriods.map(formatMonthShortYear);
+  const pendingSummaryLabels = timeline.pendingPeriods.map((p) => {
+    const item = timeline.items.find((i) => i.period === p);
+    if (item?.status === 'partial') {
+      return `${formatMonthShortYear(p)} (resta ${formatCurrency(item.remainingBalance, settings.currency)})`;
+    }
+    return formatMonthShortYear(p);
+  });
 
   return (
     <div
@@ -146,7 +154,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
               marginBottom: '6px',
             }}
           >
-            Recibo de Pago de Renta
+            {isPartial ? 'Recibo de Abono de Renta' : 'Recibo de Pago de Renta'}
           </div>
           <div style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.45 }}>
             <div>
@@ -167,7 +175,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
 
         <div
           style={{
-            minWidth: '210px',
+            minWidth: '215px',
             backgroundColor: '#f8fafc',
             border: '1px solid #cbd5e1',
             borderRadius: '10px',
@@ -200,7 +208,11 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
           <div
             style={{
               display: 'inline-block',
-              backgroundColor: isCancelled ? '#fee2e2' : '#0f766e',
+              backgroundColor: isCancelled
+                ? '#fee2e2'
+                : isPartial
+                  ? '#1d4ed8'
+                  : '#0f766e',
               color: isCancelled ? '#991b1b' : '#ffffff',
               borderRadius: '6px',
               padding: '4px 10px',
@@ -252,21 +264,24 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
             {settings.tenantNames || 'Inquilino sin configurar'}
           </div>
           <div style={{ color: '#334155' }}>
-            <strong>Fecha límite del periodo:</strong> {formatDateLong(dueDate)}
+            <strong>Inicio del periodo:</strong> {formatDateLong(dueDate)}
+            {hasGraceWindow && (
+              <span style={{ color: '#64748b' }}> (plazo días {settings.dueDay} al {graceDay})</span>
+            )}
           </div>
           <div style={{ color: '#334155' }}>
             <strong>Fecha real de pago:</strong> {formatDateLong(receipt.paymentDate)}
           </div>
-          {timingLabel && (
+          {settings.showDaysAfterDueOnReceipt && (
             <div
               style={{
                 marginTop: '4px',
                 fontSize: '11.5px',
                 fontWeight: 600,
-                color: daysAfterDue > 0 ? '#9a3412' : '#047857',
+                color: timing.isLate ? '#9a3412' : '#047857',
               }}
             >
-              {timingLabel}
+              {timing.longLabel}
             </div>
           )}
         </div>
@@ -360,7 +375,15 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
           <tbody>
             <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
               <td style={{ padding: '9px 14px', color: '#0f172a' }}>
-                Renta mensual correspondiente a <strong>{periodLabel}</strong>
+                {isPartial ? (
+                  <>
+                    Abono parcial a renta mensual de <strong>{periodLabel}</strong>
+                  </>
+                ) : (
+                  <>
+                    Renta mensual correspondiente a <strong>{periodLabel}</strong>
+                  </>
+                )}
               </td>
               <td
                 style={{
@@ -392,7 +415,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
             ))}
             <tr style={{ backgroundColor: '#f1f5f9' }}>
               <td style={{ padding: '10px 14px', fontWeight: 800, color: '#0f172a' }}>
-                TOTAL RECIBIDO
+                TOTAL RECIBIDO EN ESTE COMPROBANTE
               </td>
               <td
                 style={{
@@ -416,10 +439,23 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
             padding: '7px 14px',
             fontSize: '11px',
             color: '#475569',
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '8px',
           }}
         >
-          <strong>Cantidad con letra:</strong>{' '}
-          {amountToSpanishWords(receipt.totalAmount, settings.currency)}
+          <span>
+            <strong>Cantidad con letra:</strong>{' '}
+            {amountToSpanishWords(receipt.totalAmount, settings.currency)}
+          </span>
+          {isPartial && periodTimelineItem && (
+            <span style={{ fontWeight: 700, color: periodTimelineItem.remainingBalance > 0 ? '#9a3412' : '#047857' }}>
+              {periodTimelineItem.remainingBalance > 0
+                ? `Saldo pendiente de ${periodLabel}: ${formatCurrency(periodTimelineItem.remainingBalance, settings.currency)}`
+                : `${periodLabel} liquidado con abonos`}
+            </span>
+          )}
         </div>
       </div>
 
@@ -475,7 +511,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
         >
           {visibleItems.map((item) => {
             const isThisReceipt =
-              !isCancelled && item.status === 'paid' && item.receipt?.id === receipt.id;
+              !isCancelled && item.receipts.some((r) => r.id === receipt.id);
 
             let bg = '#f8fafc';
             let border = '#e2e8f0';
@@ -483,7 +519,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
             let badgeBg = '#e2e8f0';
             let badgeColor = '#475569';
             let badgeText = 'Próximo';
-            let subText = `Vence ${formatDateShort(item.dueDate)}`;
+            let subText = `Inicia ${formatDateShort(item.dueDate)}`;
 
             if (item.status === 'paid' && item.receipt) {
               if (isThisReceipt) {
@@ -501,7 +537,26 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
                 badgeColor = '#166534';
                 badgeText = 'Pagado';
               }
-              subText = `${formatDateShort(item.receipt.paymentDate)} · ${item.receipt.folio}`;
+              subText =
+                item.receipts.length > 1
+                  ? `${item.receipts.length} abonos · Últ. ${formatDateShort(item.receipt.paymentDate)}`
+                  : `${formatDateShort(item.receipt.paymentDate)} · ${item.receipt.folio}`;
+            } else if (item.status === 'partial' && item.receipt) {
+              bg = '#eff6ff';
+              border = isThisReceipt ? '#1d4ed8' : '#93c5fd';
+              titleColor = '#1e3a8a';
+              badgeBg = isThisReceipt ? '#1d4ed8' : '#dbeafe';
+              badgeColor = isThisReceipt ? '#ffffff' : '#1e3a8a';
+              badgeText = 'Parcial';
+              subText = `Resta ${formatCurrency(item.remainingBalance, settings.currency)}`;
+            } else if (item.status === 'in_grace') {
+              bg = '#f0fdfa';
+              border = '#99f6e4';
+              titleColor = '#115e59';
+              badgeBg = '#ccfbf1';
+              badgeColor = '#115e59';
+              badgeText = 'En plazo';
+              subText = `Plazo al ${formatDateShort(item.graceDate)}`;
             } else if (item.status === 'pending_overdue') {
               bg = '#fff7ed';
               border = '#fdba74';
@@ -509,7 +564,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
               badgeBg = '#ffedd5';
               badgeColor = '#9a3412';
               badgeText = 'Pendiente';
-              subText = `Cobro ${formatDateShort(item.dueDate)}`;
+              subText = `Venció ${formatDateShort(item.graceDate)}`;
             }
 
             return (
@@ -591,9 +646,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
           >
             {timeline.pendingPeriods.length > 0 ? (
               <>
-                Pendiente a la fecha: {pendingLabels.join(', ')} (
-                {timeline.pendingPeriods.length}{' '}
-                {timeline.pendingPeriods.length === 1 ? 'mes' : 'meses'})
+                Pendiente al corte: {pendingSummaryLabels.join(', ')}
               </>
             ) : (
               'Al corriente · Sin meses pendientes'
@@ -612,7 +665,7 @@ export const ReceiptDocument: React.FC<ReceiptDocumentProps> = ({
           paddingTop: '4px',
         }}
       >
-        <div style={{ flex: 1, fontSize: '10px', color: '#64748b', lineHeight: 1.45 }}>
+        <div style={{ flex: 1, fontSize: '9.5px', color: '#64748b', lineHeight: 1.45 }}>
           {settings.contractNote && (
             <div style={{ marginBottom: '3px', color: '#475569' }}>{settings.contractNote}</div>
           )}
